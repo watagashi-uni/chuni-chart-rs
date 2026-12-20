@@ -1,0 +1,13 @@
+/*
+  X-Content-Type-Options: nosniff
+  Referrer-Policy: no-referrer
+  Permissions-Policy: geolocation=(), microphone=(), camera=()
+  X-Frame-Options: SAMEORIGIN
+/chart_bg.wasm
+  Content-Type: application/wasm
+/source.mjs
+  Content-Type: text/javascript; charset=utf-8
+/demo.c2s
+  Content-Type: text/plain; charset=utf-8
+/example.c2s
+  Content-Type: text/plain; charset=utf-8

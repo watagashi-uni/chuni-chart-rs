@@ -62,7 +62,7 @@ fn grade(g: &str) -> Color {
         _ => rgba(119, 186, 255, 68),
     }
 }
-fn sheet(c: &Chart, o: &Options) -> Result<(crate::layout::Layout, f64, f64)> {
+fn validate(c: &Chart, o: &Options) -> Result<()> {
     if !o.zoom.is_finite() || !(0.5..=2.0).contains(&o.zoom) {
         return Err("zoom must be between 0.5 and 2".into());
     }
@@ -72,6 +72,10 @@ fn sheet(c: &Chart, o: &Options) -> Result<(crate::layout::Layout, f64, f64)> {
     if o.shows_judgements() && !crate::judgement::supported(&c.notes) {
         return Err("Invalid ground-note geometry or timing for judgements".into());
     }
+    Ok(())
+}
+fn sheet(c: &Chart, o: &Options) -> Result<(crate::layout::Layout, f64, f64)> {
+    validate(c, o)?;
     let mut layout = crate::layout::layout(c, o.zoom);
     if let Some(column) = o.column {
         if column == 0 || column > layout.ranges.len() {
@@ -80,33 +84,37 @@ fn sheet(c: &Chart, o: &Options) -> Result<(crate::layout::Layout, f64, f64)> {
         layout.ranges = vec![layout.ranges[column - 1]];
     }
     let w = (48.0 + STRIDE * layout.ranges.len() as f64).max(720.0);
-    let h = layout
+    let h = track_height(&layout) + 88.0 + FOOT;
+    Ok((layout, w, h))
+}
+fn track_height(layout: &crate::layout::Layout) -> f64 {
+    layout
         .ranges
         .iter()
         .map(|(a, b)| (b - a) * layout.pps)
         .fold(0.0, f64::max)
-        + 88.0
-        + FOOT;
-    Ok((layout, w, h))
 }
 pub fn dimensions(c: &Chart, o: &Options) -> Result<Dimensions> {
     let (layout, w, h) = sheet(c, o)?;
+    Ok(fit(&layout, w, h))
+}
+fn fit(layout: &crate::layout::Layout, w: f64, h: f64) -> Dimensions {
     let scale = (MAX_PIXELS / (w * h))
         .sqrt()
         .min(1.0)
         .min(MAX_SIDE / w)
         .min(MAX_SIDE / h);
-    Ok(Dimensions {
+    Dimensions {
         width: (w * scale).floor() as u32,
         height: (h * scale).floor() as u32,
         pixels_per_second: layout.pps * scale,
         columns: layout.ranges.len(),
-    })
+    }
 }
 struct Canvas {
     pix: Pixmap,
     scale: f32,
-    font: fontdue::Font,
+    font: &'static fontdue::Font,
     blend: tiny_skia::BlendMode,
     clip_x: Option<(f64, f64)>,
 }
@@ -1084,22 +1092,89 @@ fn cap_hold_windows(c: &Chart, windows: &mut [Window]) {
     }
 }
 
+/// The view uses short, bottom-aligned columns. Only visible runs are
+/// rasterized. This keeps long medleys independent of canvas size limits.
+pub struct Preview {
+    pub chart: Chart,
+    layout: crate::layout::Layout,
+    height: f64,
+}
+
+impl Preview {
+    const ZOOM: f64 = 0.64;
+    pub fn new(chart: Chart) -> Result<Self> {
+        let layout = crate::layout::wrapped(&chart, Self::ZOOM, 1400.0);
+        let height = track_height(&layout).ceil() + 32.0;
+        if !height.is_finite() || height > 8192.0 || layout.ranges.is_empty() {
+            return Err("Unsupported column height".into());
+        }
+        Ok(Self {
+            chart,
+            layout,
+            height,
+        })
+    }
+    pub fn height(&self) -> f64 {
+        self.height
+    }
+    pub fn width(&self) -> f64 {
+        STRIDE
+    }
+    /// Times before the 50 px overlap is added, for accurate measure navigation.
+    pub fn starts(&self) -> impl Iterator<Item = f64> + '_ {
+        let overlap = 50.0 * Self::ZOOM / self.layout.pps;
+        self.layout
+            .ranges
+            .iter()
+            .map(move |(start, _)| start + overlap)
+    }
+    pub fn strip(&self, range: std::ops::Range<usize>, options: &Options) -> Result<Vec<u8>> {
+        validate(&self.chart, options)?;
+        if range.is_empty() || range.len() > 6 || range.end > self.layout.ranges.len() {
+            return Err("Columns outside chart".into());
+        }
+        let width = STRIDE * range.len() as f64;
+        let layout = crate::layout::Layout {
+            pps: self.layout.pps,
+            ranges: self.layout.ranges[range].to_vec(),
+        };
+        draw(&self.chart, options, &layout, width, self.height, false)
+    }
+}
+
 pub fn render(c: &Chart, o: &Options) -> Result<Vec<u8>> {
-    let d = dimensions(c, o)?;
     let (layout, w, h) = sheet(c, o)?;
+    draw(c, o, &layout, w, h, true)
+}
+
+fn draw(
+    c: &Chart,
+    o: &Options,
+    layout: &crate::layout::Layout,
+    w: f64,
+    h: f64,
+    page: bool,
+) -> Result<Vec<u8>> {
+    static FONT: std::sync::OnceLock<Result<fontdue::Font>> = std::sync::OnceLock::new();
+    let d = fit(layout, w, h);
     let scale = d.pixels_per_second / layout.pps;
     let pps = layout.pps;
-    let bottom = h - FOOT - 44.0;
+    let bottom = h - if page { FOOT + 44.0 } else { 16.0 };
     let mut notes = c.notes.clone();
     mark_critical_notes(&mut notes);
     let mut v = Canvas {
         pix: Pixmap::new(d.width, d.height).ok_or("Image allocation failed")?,
         scale: scale as f32,
-        font: fontdue::Font::from_bytes(
-            include_bytes!("../assets/DejaVuSans.ttf") as &[u8],
-            fontdue::FontSettings::default(),
-        )
-        .map_err(|_| "Font load failed")?,
+        font: FONT
+            .get_or_init(|| {
+                fontdue::Font::from_bytes(
+                    include_bytes!("../assets/DejaVuSans.ttf") as &[u8],
+                    fontdue::FontSettings::default(),
+                )
+                .map_err(|_| "Font load failed".to_owned())
+            })
+            .as_ref()
+            .map_err(Clone::clone)?,
         blend: tiny_skia::BlendMode::SourceOver,
         clip_x: None,
     };
@@ -1119,7 +1194,7 @@ pub fn render(c: &Chart, o: &Options) -> Result<Vec<u8>> {
     };
     for (col, &(start, end)) in layout.ranges.iter().enumerate() {
         v.clip_x = None;
-        let x = 68.0 + col as f64 * STRIDE;
+        let x = (if page { 68.0 } else { 44.0 }) + col as f64 * STRIDE;
         let top = bottom - (end - start) * pps;
         let y = |t: f64| bottom - (t - start) * pps;
         v.rect(x, top, 160.0, bottom - top, rgba(55, 65, 81, 255));
@@ -1267,14 +1342,16 @@ pub fn render(c: &Chart, o: &Options) -> Result<Vec<u8>> {
         }
     }
     v.clip_x = None;
-    v.rect(0.0, h - FOOT, w, FOOT, rgba(32, 43, 60, 255));
-    v.text(
-        12.0,
-        h - 9.0,
-        12.0,
-        "github.com/watagashi-uni/chuni-chart-rs | Origin: github.com/QingQiz/MarisaBot",
-        rgba(212, 225, 238, 255),
-    );
+    if page {
+        v.rect(0.0, h - FOOT, w, FOOT, rgba(32, 43, 60, 255));
+        v.text(
+            12.0,
+            h - 9.0,
+            12.0,
+            "github.com/watagashi-uni/chuni-chart-rs | Origin: github.com/QingQiz/MarisaBot",
+            rgba(212, 225, 238, 255),
+        );
+    }
     let mut out = Bounded(Vec::new());
     if o.format == "png" {
         let mut enc = png::Encoder::new(&mut out, d.width, d.height);

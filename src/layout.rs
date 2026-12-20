@@ -22,6 +22,11 @@ fn trimmed_mean(mut values: Vec<f64>) -> f64 {
     }
 }
 pub fn layout(c: &Chart, zoom: f64) -> Layout {
+    wrapped(c, zoom, 2800.0)
+}
+
+// Shorter strips on screen, keeping the same musical breakpoints and overlap.
+pub(crate) fn wrapped(c: &Chart, zoom: f64, target_height: f64) -> Layout {
     let mut splits: Vec<(f64, usize)> = Vec::new();
     for m in &c.measures {
         let beats: Vec<_> = c
@@ -55,7 +60,7 @@ pub fn layout(c: &Chart, zoom: f64) -> Layout {
     let limit = points
         .windows(2)
         .map(|p| (p[1] - p[0]) * pps)
-        .fold(2800.0 * zoom, f64::max)
+        .fold(target_height * zoom, f64::max)
         * 33.0
         / 32.0;
     let mut boundaries = vec![0.0];

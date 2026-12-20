@@ -1,5 +1,7 @@
 # chuni-chart-rs
 
+[在线预览 C2S](https://chuni-chart-rs.pages.dev/) · [网页链接参数和构建说明](web/README.md)
+
 CHUNITHM C2S 谱面预览图生成服务，用 Rust 重写自 [MarisaBot / Marisa.Frontend](https://github.com/QingQiz/MarisaBot) 的谱面预览。
 
 原项目用 Vue 页面绘制谱面，再由无头浏览器截图；本项目直接在 CPU 上光栅化，输出 PNG / JPEG，画面风格与原项目保持一致。

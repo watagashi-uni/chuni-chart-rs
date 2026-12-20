@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="zh-Hans">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#10141c">
+  <meta name="referrer" content="no-referrer">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; style-src 'self'; img-src 'self' blob:; connect-src 'self' https:; base-uri 'none'; form-action 'none'">
+  <title>C2S 谱面预览</title>
+  <link rel="icon" href="logo.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="style.css">
+  <script type="module" src="viewer.js"></script>
+</head>
+<body>
+  <svg aria-hidden="true" class="icons" xmlns="http://www.w3.org/2000/svg">
+    <symbol id="i-link" viewBox="0 0 24 24"><path d="m9 15 6-6m-4-3 2.5-2.5a5 5 0 0 1 7 7L18 13m-5 5-2.5 2.5a5 5 0 0 1-7-7L6 11"/></symbol>
+    <symbol id="i-file" viewBox="0 0 24 24"><path d="M3 18V6a2 2 0 0 1 2-2h5l2 3h7a2 2 0 0 1 2 2v2M3 19h16l3-8H6Z"/></symbol>
+    <symbol id="i-load" viewBox="0 0 24 24"><path d="M4 12h16m-7-7 7 7-7 7"/></symbol>
+    <symbol id="i-copy" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="13" rx="2"/><path d="M16 5V4a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v11a1 1 0 0 0 1 1h1"/></symbol>
+    <symbol id="i-save" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 15v4a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-4"/></symbol>
+    <symbol id="i-minus" viewBox="0 0 24 24"><path d="M5 12h14"/></symbol>
+    <symbol id="i-plus" viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></symbol>
+    <symbol id="i-screen" viewBox="0 0 24 24"><path d="M3 9V4h5m8 0h5v5m0 6v5h-5m-8 0H3v-5"/></symbol>
+    <symbol id="i-back" viewBox="0 0 24 24"><path d="m15 5-7 7 7 7"/></symbol>
+    <symbol id="i-forward" viewBox="0 0 24 24"><path d="m9 5 7 7-7 7"/></symbol>
+    <symbol id="i-wave" viewBox="0 0 24 24"><path d="M2 12h5l3-9 4 18 3-9h5"/></symbol>
+    <symbol id="i-time" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol>
+    <symbol id="i-grid" viewBox="0 0 24 24"><path d="M9 4 5 20m14-16-4 16M4 9h17M3 15h17"/></symbol>
+    <symbol id="i-code" viewBox="0 0 24 24"><path d="m7 7-5 5 5 5m10-10 5 5-5 5M14 4l-4 16"/></symbol>
+    <symbol id="i-open" viewBox="0 0 24 24"><path d="M10 5H4v15h15v-6M10 14 20 4m-7 0h7v7"/></symbol>
+    <symbol id="i-up" viewBox="0 0 24 24"><path d="M7 21V4M2 9l5-5 5 5m0 7h10m-4-4 4 4-4 4"/></symbol>
+  </svg>
+  <header>
+    <div class="bar wrap">
+      <a class="brand" href="./" title="打开示例谱面"><img src="logo.svg" alt="" width="32" height="32"><strong>C2S</strong><span>谱面预览</span></a>
+      <form id="source" role="search">
+        <svg><use href="#i-link"/></svg>
+        <input id="address" type="text" inputmode="url" aria-label="C2S 链接" placeholder="粘贴 C2S 或 GitHub 文件链接" autocomplete="off" spellcheck="false" required>
+        <button class="accent" type="submit">载入<svg><use href="#i-load"/></svg></button>
+      </form>
+      <input type="file" id="file" accept=".c2s,text/plain" hidden>
+      <button id="open" title="也可以拖入 .c2s 文件"><svg><use href="#i-file"/></svg>本地文件</button>
+    </div>
+  </header>
+  <main class="wrap">
+    <section class="summary" aria-label="谱面信息">
+      <div class="intro">
+        <div class="title"><h1 id="title">正在载入谱面</h1><span id="level" hidden></span></div>
+        <div class="info" id="info" hidden>
+          <span><svg><use href="#i-wave"/></svg><span id="bpm"></span></span>
+          <span><svg><use href="#i-time"/></svg><span id="duration"></span></span>
+          <span><svg><use href="#i-grid"/></svg><span id="measures"></span></span>
+          <a id="raw" target="_blank" rel="noopener noreferrer" hidden>C2S<svg><use href="#i-open"/></svg></a>
+        </div>
+      </div>
+      <div class="actions">
+        <button id="share" aria-label="复制链接" title="复制当前预览链接" disabled><svg><use href="#i-copy"/></svg>复制链接</button>
+        <button id="download" aria-label="保存整谱" class="accent" title="下载整谱 PNG" disabled><svg><use href="#i-save"/></svg>保存整谱</button>
+      </div>
+    </section>
+    <section class="panel" id="panel" aria-label="谱面">
+      <div class="toolbar">
+        <div class="groups">
+          <div class="modes" role="group" aria-label="预览模式">
+            <button data-mode="normal" aria-pressed="true">谱面</button>
+            <button data-mode="judge" aria-pressed="false">判定范围</button>
+            <button data-mode="early" aria-pressed="false" title="仅显示仍有提前 ATTACK 的判定区间">早 ATTACK</button>
+          </div>
+          <label class="switch" title="显示拍分标记"><input id="divisions" type="checkbox" checked><span></span>拍分</label>
+        </div>
+        <div class="zoom">
+          <button id="minus" class="square" aria-label="缩小" title="缩小 (−)"><svg><use href="#i-minus"/></svg></button>
+          <button id="fit" title="适应高度 (0)">100%</button>
+          <button id="plus" class="square" aria-label="放大" title="放大 (+)"><svg><use href="#i-plus"/></svg></button>
+          <button id="full" class="square" aria-label="切换全屏" title="切换全屏 (F)"><svg><use href="#i-screen"/></svg></button>
+        </div>
+      </div>
+      <div id="canvas">
+        <div id="viewport" role="region" aria-label="整谱预览，可拖动或使用方向键翻阅" tabindex="0"><div id="strip"></div></div>
+        <div id="message" role="status"><span id="spinner"></span><strong id="status">正在准备绘图工具…</strong><span id="detail"></span>
+          <div id="recovery" hidden><button id="retry">重试</button><a href="./">查看示例</a></div>
+        </div>
+      </div>
+      <nav aria-label="移动到小节">
+        <div class="arrows">
+          <button id="prev" class="square" title="上一屏 (←)" aria-label="上一屏"><svg><use href="#i-back"/></svg></button>
+          <button id="next" class="square" title="下一屏 (→)" aria-label="下一屏"><svg><use href="#i-forward"/></svg></button>
+        </div>
+        <input type="range" min="0" max="1000" value="0" id="position" aria-label="浏览进度">
+        <form id="jump"><label for="measure">小节</label><input id="measure" type="number" min="0" value="0" inputmode="numeric" aria-label="跳至小节" required><span id="last"></span></form>
+      </nav>
+      <div id="notice" role="status" hidden></div>
+    </section>
+    <noscript>请启用 JavaScript 与 WebAssembly 预览 C2S 谱面。</noscript>
+  </main>
+  <footer class="wrap">
+    <span><svg><use href="#i-up"/></svg>每列从下往上读，向右接续</span>
+    <div><a href="https://github.com/watagashi-uni/chuni-chart-rs/tree/web-preview" target="_blank" rel="noopener"><svg><use href="#i-code"/></svg> chuni-chart-rs</a><a href="LICENSE">AGPL-3.0</a><a href="NOTICE">致谢</a></div>
+  </footer>
+  <div id="drop" hidden>松开文件以预览 C2S</div>
+</body>
+</html>
